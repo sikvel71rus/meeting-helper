@@ -383,12 +383,12 @@ func (s *PostgresStore) ClaimTasks(ctx context.Context, workerID string, limit i
 			SET status = $1,
 			    attempts = attempts + 1,
 			    locked_by = $2,
-			    locked_until = now() + $3::interval,
+			    locked_until = now() + ($3::double precision * interval '1 microsecond'),
 			    updated_at = now(),
 			    last_error = NULL
 			WHERE id = $4
 			RETURNING status, attempts, locked_by, locked_until, last_error, updated_at
-		`, model.StatusProcessing, workerID, intervalLiteral(lockTTL), jobs[i].Task.ID).Scan(
+		`, model.StatusProcessing, workerID, lockTTL.Microseconds(), jobs[i].Task.ID).Scan(
 			&jobs[i].Task.Status,
 			&jobs[i].Task.Attempts,
 			&jobs[i].Task.LockedBy,
@@ -615,13 +615,6 @@ func validSearchLanguage(language string) string {
 	default:
 		return "russian"
 	}
-}
-
-func intervalLiteral(d time.Duration) string {
-	if d <= 0 {
-		d = 10 * time.Minute
-	}
-	return fmt.Sprintf("%f seconds", d.Seconds())
 }
 
 func nullableString(value *string) any {

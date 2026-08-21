@@ -21,7 +21,7 @@ func newStartCommand(cfg config.Config) *cobra.Command {
 				return err
 			}
 			defer store.Close()
-			ctx, cancel := commandContext()
+			ctx, cancel := commandContext(cfg.ClientTimeout)
 			defer cancel()
 			user, err := svc.Start(ctx, userID)
 			if err != nil {
@@ -52,7 +52,7 @@ func newLoadCommand(cfg config.Config) *cobra.Command {
 				return err
 			}
 			defer store.Close()
-			ctx, cancel := commandContext()
+			ctx, cancel := commandContext(cfg.ClientTimeout)
 			defer cancel()
 			result, err := svc.Load(ctx, userID, args[0])
 			if err != nil {
@@ -85,7 +85,7 @@ func newListCommand(cfg config.Config) *cobra.Command {
 				return err
 			}
 			defer store.Close()
-			ctx, cancel := commandContext()
+			ctx, cancel := commandContext(cfg.ClientTimeout)
 			defer cancel()
 			items, err := svc.List(ctx, userID)
 			if err != nil {
@@ -121,7 +121,7 @@ func newStatusCommand(cfg config.Config) *cobra.Command {
 				return err
 			}
 			defer store.Close()
-			ctx, cancel := commandContext()
+			ctx, cancel := commandContext(cfg.ClientTimeout)
 			defer cancel()
 			details, err := svc.Status(ctx, userID, args[0])
 			if err != nil {
@@ -158,7 +158,7 @@ func newGetCommand(cfg config.Config) *cobra.Command {
 				return err
 			}
 			defer store.Close()
-			ctx, cancel := commandContext()
+			ctx, cancel := commandContext(cfg.ClientTimeout)
 			defer cancel()
 			details, err := svc.Get(ctx, userID, args[0])
 			if err != nil {
@@ -193,7 +193,7 @@ func newFindCommand(cfg config.Config) *cobra.Command {
 				return err
 			}
 			defer store.Close()
-			ctx, cancel := commandContext()
+			ctx, cancel := commandContext(cfg.ClientTimeout)
 			defer cancel()
 			results, err := svc.Find(ctx, userID, args[0], limit)
 			if err != nil {
@@ -228,7 +228,7 @@ func newChatCommand(cfg config.Config) *cobra.Command {
 				return err
 			}
 			defer store.Close()
-			ctx, cancel := commandContext()
+			ctx, cancel := commandContext(cfg.ClientTimeout)
 			defer cancel()
 			var meetingIDPtr *string
 			if strings.TrimSpace(meetingID) != "" {
@@ -264,7 +264,7 @@ func newRetryCommand(cfg config.Config) *cobra.Command {
 				return err
 			}
 			defer store.Close()
-			ctx, cancel := commandContext()
+			ctx, cancel := commandContext(cfg.ClientTimeout)
 			defer cancel()
 			task, err := svc.Retry(ctx, userID, args[0])
 			if err != nil {
@@ -292,7 +292,7 @@ func newHealthCommand(cfg config.Config) *cobra.Command {
 				return err
 			}
 			defer store.Close()
-			ctx, cancel := commandContext()
+			ctx, cancel := commandContext(cfg.ClientTimeout)
 			defer cancel()
 			health, err := svc.Health(ctx)
 			if err != nil {

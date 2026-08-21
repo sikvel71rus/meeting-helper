@@ -10,20 +10,25 @@ import (
 )
 
 func main() {
-	cfg, args, err := config.Parse(os.Args[1:])
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	cfg, args, err := config.Parse(args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		return 2
 	}
 	if err := logger.Initialize(cfg.LogLevel); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		return 2
 	}
 
 	root := cli.NewRoot(cfg)
 	root.SetArgs(args)
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, cli.UserMessage(err))
-		os.Exit(cli.ExitCode(err))
+		return cli.ExitCode(err)
 	}
+	return 0
 }

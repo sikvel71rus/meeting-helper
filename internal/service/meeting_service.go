@@ -137,7 +137,13 @@ func (s *MeetingService) Chat(ctx context.Context, externalUserID string, meetin
 		return ChatResult{}, ErrNoContext
 	}
 
-	answer, err := s.llm.Answer(ctx, question, contexts)
+	answerCtx := ctx
+	cancel := func() {}
+	if s.cfg.ClientTimeout > 0 {
+		answerCtx, cancel = context.WithTimeout(ctx, s.cfg.ClientTimeout)
+	}
+	defer cancel()
+	answer, err := s.llm.Answer(answerCtx, question, contexts)
 	if err != nil {
 		return ChatResult{}, fmt.Errorf("%w: %v", ErrClientUnavailable, err)
 	}

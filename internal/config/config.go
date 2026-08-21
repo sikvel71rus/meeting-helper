@@ -51,6 +51,26 @@ type fileConfig struct {
 	LogLevel           *string `json:"log_level"`
 }
 
+type configOverlay struct {
+	DatabaseDSN        *string
+	StorageDir         *string
+	UserID             *string
+	SpeechProvider     *string
+	LLMProvider        *string
+	OpenAIAPIKey       *string
+	OpenAIModel        *string
+	WorkerConcurrency  *int
+	WorkerPollInterval *time.Duration
+	WorkerLockTTL      *time.Duration
+	MaxAttempts        *int
+	ClientTimeout      *time.Duration
+	MaxUploadBytes     *int64
+	ChatContextLimit   *int
+	SearchLanguage     *string
+	LogLevel           *string
+	JSONOutput         *bool
+}
+
 func Default() Config {
 	return Config{
 		StorageDir:         "./storage",
@@ -70,224 +90,247 @@ func Default() Config {
 }
 
 func Parse(args []string) (Config, []string, error) {
-	cfg := Default()
+	flagCfg := Default()
 	flags := flag.NewFlagSet("meeting-helper", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	flags.StringVar(&cfg.ConfigPath, "config", "", "config file path")
-	flags.StringVar(&cfg.ConfigPath, "c", "", "config file path")
-	flags.StringVar(&cfg.DatabaseDSN, "database-dsn", cfg.DatabaseDSN, "PostgreSQL DSN")
-	flags.StringVar(&cfg.StorageDir, "storage-dir", cfg.StorageDir, "upload storage directory")
-	flags.StringVar(&cfg.UserID, "user-id", cfg.UserID, "meeting user id")
-	flags.StringVar(&cfg.SpeechProvider, "speech-provider", cfg.SpeechProvider, "speech provider")
-	flags.StringVar(&cfg.LLMProvider, "llm-provider", cfg.LLMProvider, "LLM provider")
-	flags.StringVar(&cfg.OpenAIModel, "openai-model", cfg.OpenAIModel, "OpenAI model")
-	flags.IntVar(&cfg.WorkerConcurrency, "worker-concurrency", cfg.WorkerConcurrency, "worker concurrency")
-	flags.DurationVar(&cfg.WorkerPollInterval, "worker-poll-interval", cfg.WorkerPollInterval, "worker poll interval")
-	flags.DurationVar(&cfg.WorkerLockTTL, "worker-lock-ttl", cfg.WorkerLockTTL, "worker lock TTL")
-	flags.IntVar(&cfg.MaxAttempts, "max-attempts", cfg.MaxAttempts, "max task attempts")
-	flags.DurationVar(&cfg.ClientTimeout, "client-timeout", cfg.ClientTimeout, "external client timeout")
-	flags.Int64Var(&cfg.MaxUploadBytes, "max-upload-bytes", cfg.MaxUploadBytes, "max upload size")
-	flags.IntVar(&cfg.ChatContextLimit, "chat-context-limit", cfg.ChatContextLimit, "chat context limit")
-	flags.StringVar(&cfg.SearchLanguage, "search-language", cfg.SearchLanguage, "PostgreSQL search language")
-	flags.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "log level")
-	flags.BoolVar(&cfg.JSONOutput, "json", false, "print JSON output")
+	flags.StringVar(&flagCfg.ConfigPath, "config", "", "config file path")
+	flags.StringVar(&flagCfg.ConfigPath, "c", "", "config file path")
+	flags.StringVar(&flagCfg.DatabaseDSN, "database-dsn", flagCfg.DatabaseDSN, "PostgreSQL DSN")
+	flags.StringVar(&flagCfg.StorageDir, "storage-dir", flagCfg.StorageDir, "upload storage directory")
+	flags.StringVar(&flagCfg.UserID, "user-id", flagCfg.UserID, "meeting user id")
+	flags.StringVar(&flagCfg.SpeechProvider, "speech-provider", flagCfg.SpeechProvider, "speech provider")
+	flags.StringVar(&flagCfg.LLMProvider, "llm-provider", flagCfg.LLMProvider, "LLM provider")
+	flags.StringVar(&flagCfg.OpenAIModel, "openai-model", flagCfg.OpenAIModel, "OpenAI model")
+	flags.IntVar(&flagCfg.WorkerConcurrency, "worker-concurrency", flagCfg.WorkerConcurrency, "worker concurrency")
+	flags.DurationVar(&flagCfg.WorkerPollInterval, "worker-poll-interval", flagCfg.WorkerPollInterval, "worker poll interval")
+	flags.DurationVar(&flagCfg.WorkerLockTTL, "worker-lock-ttl", flagCfg.WorkerLockTTL, "worker lock TTL")
+	flags.IntVar(&flagCfg.MaxAttempts, "max-attempts", flagCfg.MaxAttempts, "max task attempts")
+	flags.DurationVar(&flagCfg.ClientTimeout, "client-timeout", flagCfg.ClientTimeout, "external client timeout")
+	flags.Int64Var(&flagCfg.MaxUploadBytes, "max-upload-bytes", flagCfg.MaxUploadBytes, "max upload size")
+	flags.IntVar(&flagCfg.ChatContextLimit, "chat-context-limit", flagCfg.ChatContextLimit, "chat context limit")
+	flags.StringVar(&flagCfg.SearchLanguage, "search-language", flagCfg.SearchLanguage, "PostgreSQL search language")
+	flags.StringVar(&flagCfg.LogLevel, "log-level", flagCfg.LogLevel, "log level")
+	flags.BoolVar(&flagCfg.JSONOutput, "json", false, "print JSON output")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return cfg, []string{"--help"}, nil
+			return flagCfg, []string{"--help"}, nil
 		}
 		return Config{}, nil, err
 	}
 
-	flagCfg := cfg
 	defined := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) {
 		defined[f.Name] = true
 	})
 
-	cfg = Default()
+	cfg := Default()
 	if envConfigPath := os.Getenv("CONFIG"); envConfigPath != "" {
 		cfg.ConfigPath = envConfigPath
 	} else if flagCfg.ConfigPath != "" {
 		cfg.ConfigPath = flagCfg.ConfigPath
 	}
 	if cfg.ConfigPath != "" {
-		if err := applyFile(&cfg, cfg.ConfigPath); err != nil {
+		fileOverlay, err := readFileOverlay(cfg.ConfigPath)
+		if err != nil {
 			return Config{}, nil, err
 		}
+		fileOverlay.applyTo(&cfg)
 	}
-	applyFlags(&cfg, flagCfg, defined)
-	applyEnv(&cfg)
+	flagOverlay(flagCfg, defined).applyTo(&cfg)
+	envOverlay().applyTo(&cfg)
 	return cfg, flags.Args(), nil
 }
 
-func applyFile(cfg *Config, path string) error {
+func readFileOverlay(path string) (configOverlay, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("read config file %q: %w", path, err)
+		return configOverlay{}, fmt.Errorf("read config file %q: %w", path, err)
 	}
 	var fc fileConfig
 	if err := json.Unmarshal(data, &fc); err != nil {
-		return fmt.Errorf("parse config file %q: %w", path, err)
+		return configOverlay{}, fmt.Errorf("parse config file %q: %w", path, err)
 	}
-	if fc.DatabaseDSN != nil {
-		cfg.DatabaseDSN = *fc.DatabaseDSN
+	overlay, err := fc.overlay()
+	if err != nil {
+		return configOverlay{}, fmt.Errorf("parse config file %q: %w", path, err)
 	}
-	if fc.StorageDir != nil {
-		cfg.StorageDir = *fc.StorageDir
+	return overlay, nil
+}
+
+func (fc fileConfig) overlay() (configOverlay, error) {
+	workerPollInterval, err := durationPtr(fc.WorkerPollInterval)
+	if err != nil {
+		return configOverlay{}, err
 	}
-	if fc.UserID != nil {
-		cfg.UserID = *fc.UserID
+	workerLockTTL, err := durationPtr(fc.WorkerLockTTL)
+	if err != nil {
+		return configOverlay{}, err
 	}
-	if fc.SpeechProvider != nil {
-		cfg.SpeechProvider = *fc.SpeechProvider
+	clientTimeout, err := durationPtr(fc.ClientTimeout)
+	if err != nil {
+		return configOverlay{}, err
 	}
-	if fc.LLMProvider != nil {
-		cfg.LLMProvider = *fc.LLMProvider
+	return configOverlay{
+		DatabaseDSN:        fc.DatabaseDSN,
+		StorageDir:         fc.StorageDir,
+		UserID:             fc.UserID,
+		SpeechProvider:     fc.SpeechProvider,
+		LLMProvider:        fc.LLMProvider,
+		OpenAIAPIKey:       fc.OpenAIAPIKey,
+		OpenAIModel:        fc.OpenAIModel,
+		WorkerConcurrency:  fc.WorkerConcurrency,
+		WorkerPollInterval: workerPollInterval,
+		WorkerLockTTL:      workerLockTTL,
+		MaxAttempts:        fc.MaxAttempts,
+		ClientTimeout:      clientTimeout,
+		MaxUploadBytes:     fc.MaxUploadBytes,
+		ChatContextLimit:   fc.ChatContextLimit,
+		SearchLanguage:     fc.SearchLanguage,
+		LogLevel:           fc.LogLevel,
+	}, nil
+}
+
+func flagOverlay(flagCfg Config, defined map[string]bool) configOverlay {
+	var overlay configOverlay
+	if defined["database-dsn"] {
+		overlay.DatabaseDSN = &flagCfg.DatabaseDSN
 	}
-	if fc.OpenAIAPIKey != nil {
-		cfg.OpenAIAPIKey = *fc.OpenAIAPIKey
+	if defined["storage-dir"] {
+		overlay.StorageDir = &flagCfg.StorageDir
 	}
-	if fc.OpenAIModel != nil {
-		cfg.OpenAIModel = *fc.OpenAIModel
+	if defined["user-id"] {
+		overlay.UserID = &flagCfg.UserID
 	}
-	if fc.WorkerConcurrency != nil {
-		cfg.WorkerConcurrency = *fc.WorkerConcurrency
+	if defined["speech-provider"] {
+		overlay.SpeechProvider = &flagCfg.SpeechProvider
 	}
-	if fc.WorkerPollInterval != nil {
-		d, err := time.ParseDuration(*fc.WorkerPollInterval)
-		if err != nil {
-			return err
-		}
-		cfg.WorkerPollInterval = d
+	if defined["llm-provider"] {
+		overlay.LLMProvider = &flagCfg.LLMProvider
 	}
-	if fc.WorkerLockTTL != nil {
-		d, err := time.ParseDuration(*fc.WorkerLockTTL)
-		if err != nil {
-			return err
-		}
-		cfg.WorkerLockTTL = d
+	if defined["openai-model"] {
+		overlay.OpenAIModel = &flagCfg.OpenAIModel
 	}
-	if fc.MaxAttempts != nil {
-		cfg.MaxAttempts = *fc.MaxAttempts
+	if defined["worker-concurrency"] {
+		overlay.WorkerConcurrency = &flagCfg.WorkerConcurrency
 	}
-	if fc.ClientTimeout != nil {
-		d, err := time.ParseDuration(*fc.ClientTimeout)
-		if err != nil {
-			return err
-		}
-		cfg.ClientTimeout = d
+	if defined["worker-poll-interval"] {
+		overlay.WorkerPollInterval = &flagCfg.WorkerPollInterval
 	}
-	if fc.MaxUploadBytes != nil {
-		cfg.MaxUploadBytes = *fc.MaxUploadBytes
+	if defined["worker-lock-ttl"] {
+		overlay.WorkerLockTTL = &flagCfg.WorkerLockTTL
 	}
-	if fc.ChatContextLimit != nil {
-		cfg.ChatContextLimit = *fc.ChatContextLimit
+	if defined["max-attempts"] {
+		overlay.MaxAttempts = &flagCfg.MaxAttempts
 	}
-	if fc.SearchLanguage != nil {
-		cfg.SearchLanguage = *fc.SearchLanguage
+	if defined["client-timeout"] {
+		overlay.ClientTimeout = &flagCfg.ClientTimeout
 	}
-	if fc.LogLevel != nil {
-		cfg.LogLevel = *fc.LogLevel
+	if defined["max-upload-bytes"] {
+		overlay.MaxUploadBytes = &flagCfg.MaxUploadBytes
+	}
+	if defined["chat-context-limit"] {
+		overlay.ChatContextLimit = &flagCfg.ChatContextLimit
+	}
+	if defined["search-language"] {
+		overlay.SearchLanguage = &flagCfg.SearchLanguage
+	}
+	if defined["log-level"] {
+		overlay.LogLevel = &flagCfg.LogLevel
+	}
+	if defined["json"] {
+		overlay.JSONOutput = &flagCfg.JSONOutput
+	}
+	return overlay
+}
+
+func envOverlay() configOverlay {
+	return configOverlay{
+		DatabaseDSN:        stringEnv("DATABASE_DSN"),
+		StorageDir:         stringEnv("STORAGE_DIR"),
+		UserID:             stringEnv("MEETING_USER_ID"),
+		SpeechProvider:     stringEnv("SPEECH_PROVIDER"),
+		LLMProvider:        stringEnv("LLM_PROVIDER"),
+		OpenAIAPIKey:       stringEnv("OPENAI_API_KEY"),
+		OpenAIModel:        stringEnv("OPENAI_MODEL"),
+		WorkerConcurrency:  intEnv("WORKER_CONCURRENCY"),
+		WorkerPollInterval: durationEnv("WORKER_POLL_INTERVAL"),
+		WorkerLockTTL:      durationEnv("WORKER_LOCK_TTL"),
+		MaxAttempts:        intEnv("MAX_ATTEMPTS"),
+		ClientTimeout:      durationEnv("CLIENT_TIMEOUT"),
+		MaxUploadBytes:     int64Env("MAX_UPLOAD_BYTES"),
+		ChatContextLimit:   intEnv("CHAT_CONTEXT_LIMIT"),
+		SearchLanguage:     stringEnv("SEARCH_LANGUAGE"),
+		LogLevel:           stringEnv("LOG_LEVEL"),
+	}
+}
+
+func (o configOverlay) applyTo(cfg *Config) {
+	set(&cfg.DatabaseDSN, o.DatabaseDSN)
+	set(&cfg.StorageDir, o.StorageDir)
+	set(&cfg.UserID, o.UserID)
+	set(&cfg.SpeechProvider, o.SpeechProvider)
+	set(&cfg.LLMProvider, o.LLMProvider)
+	set(&cfg.OpenAIAPIKey, o.OpenAIAPIKey)
+	set(&cfg.OpenAIModel, o.OpenAIModel)
+	set(&cfg.WorkerConcurrency, o.WorkerConcurrency)
+	set(&cfg.WorkerPollInterval, o.WorkerPollInterval)
+	set(&cfg.WorkerLockTTL, o.WorkerLockTTL)
+	set(&cfg.MaxAttempts, o.MaxAttempts)
+	set(&cfg.ClientTimeout, o.ClientTimeout)
+	set(&cfg.MaxUploadBytes, o.MaxUploadBytes)
+	set(&cfg.ChatContextLimit, o.ChatContextLimit)
+	set(&cfg.SearchLanguage, o.SearchLanguage)
+	set(&cfg.LogLevel, o.LogLevel)
+	set(&cfg.JSONOutput, o.JSONOutput)
+}
+
+func set[T any](dst *T, src *T) {
+	if src != nil {
+		*dst = *src
+	}
+}
+
+func durationPtr(value *string) (*time.Duration, error) {
+	if value == nil {
+		return nil, nil
+	}
+	parsed, err := time.ParseDuration(*value)
+	if err != nil {
+		return nil, err
+	}
+	return &parsed, nil
+}
+
+func stringEnv(key string) *string {
+	if value := os.Getenv(key); value != "" {
+		return &value
 	}
 	return nil
 }
 
-func applyFlags(cfg *Config, flagCfg Config, defined map[string]bool) {
-	if defined["database-dsn"] {
-		cfg.DatabaseDSN = flagCfg.DatabaseDSN
-	}
-	if defined["storage-dir"] {
-		cfg.StorageDir = flagCfg.StorageDir
-	}
-	if defined["user-id"] {
-		cfg.UserID = flagCfg.UserID
-	}
-	if defined["speech-provider"] {
-		cfg.SpeechProvider = flagCfg.SpeechProvider
-	}
-	if defined["llm-provider"] {
-		cfg.LLMProvider = flagCfg.LLMProvider
-	}
-	if defined["openai-model"] {
-		cfg.OpenAIModel = flagCfg.OpenAIModel
-	}
-	if defined["worker-concurrency"] {
-		cfg.WorkerConcurrency = flagCfg.WorkerConcurrency
-	}
-	if defined["worker-poll-interval"] {
-		cfg.WorkerPollInterval = flagCfg.WorkerPollInterval
-	}
-	if defined["worker-lock-ttl"] {
-		cfg.WorkerLockTTL = flagCfg.WorkerLockTTL
-	}
-	if defined["max-attempts"] {
-		cfg.MaxAttempts = flagCfg.MaxAttempts
-	}
-	if defined["client-timeout"] {
-		cfg.ClientTimeout = flagCfg.ClientTimeout
-	}
-	if defined["max-upload-bytes"] {
-		cfg.MaxUploadBytes = flagCfg.MaxUploadBytes
-	}
-	if defined["chat-context-limit"] {
-		cfg.ChatContextLimit = flagCfg.ChatContextLimit
-	}
-	if defined["search-language"] {
-		cfg.SearchLanguage = flagCfg.SearchLanguage
-	}
-	if defined["log-level"] {
-		cfg.LogLevel = flagCfg.LogLevel
-	}
-	if defined["json"] {
-		cfg.JSONOutput = flagCfg.JSONOutput
-	}
-}
-
-func applyEnv(cfg *Config) {
-	applyStringEnv(&cfg.DatabaseDSN, "DATABASE_DSN")
-	applyStringEnv(&cfg.StorageDir, "STORAGE_DIR")
-	applyStringEnv(&cfg.UserID, "MEETING_USER_ID")
-	applyStringEnv(&cfg.SpeechProvider, "SPEECH_PROVIDER")
-	applyStringEnv(&cfg.LLMProvider, "LLM_PROVIDER")
-	applyStringEnv(&cfg.OpenAIAPIKey, "OPENAI_API_KEY")
-	applyStringEnv(&cfg.OpenAIModel, "OPENAI_MODEL")
-	applyStringEnv(&cfg.SearchLanguage, "SEARCH_LANGUAGE")
-	applyStringEnv(&cfg.LogLevel, "LOG_LEVEL")
-	applyIntEnv(&cfg.WorkerConcurrency, "WORKER_CONCURRENCY")
-	applyDurationEnv(&cfg.WorkerPollInterval, "WORKER_POLL_INTERVAL")
-	applyDurationEnv(&cfg.WorkerLockTTL, "WORKER_LOCK_TTL")
-	applyIntEnv(&cfg.MaxAttempts, "MAX_ATTEMPTS")
-	applyDurationEnv(&cfg.ClientTimeout, "CLIENT_TIMEOUT")
-	applyInt64Env(&cfg.MaxUploadBytes, "MAX_UPLOAD_BYTES")
-	applyIntEnv(&cfg.ChatContextLimit, "CHAT_CONTEXT_LIMIT")
-}
-
-func applyStringEnv(dst *string, key string) {
-	if value := os.Getenv(key); value != "" {
-		*dst = value
-	}
-}
-
-func applyIntEnv(dst *int, key string) {
+func intEnv(key string) *int {
 	if value := os.Getenv(key); value != "" {
 		if parsed, err := strconv.Atoi(value); err == nil {
-			*dst = parsed
+			return &parsed
 		}
 	}
+	return nil
 }
 
-func applyInt64Env(dst *int64, key string) {
+func int64Env(key string) *int64 {
 	if value := os.Getenv(key); value != "" {
 		if parsed, err := strconv.ParseInt(value, 10, 64); err == nil {
-			*dst = parsed
+			return &parsed
 		}
 	}
+	return nil
 }
 
-func applyDurationEnv(dst *time.Duration, key string) {
+func durationEnv(key string) *time.Duration {
 	if value := os.Getenv(key); value != "" {
 		if parsed, err := time.ParseDuration(value); err == nil {
-			*dst = parsed
+			return &parsed
 		}
 	}
+	return nil
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -15,16 +14,15 @@ import (
 var ErrMissingAPIKey = errors.New("missing OpenAI API key")
 
 type OpenAIClient struct {
-	client  openAIResponder
-	model   string
-	timeout time.Duration
+	client openAIResponder
+	model  string
 }
 
 type openAIResponder interface {
 	New(ctx context.Context, body responses.ResponseNewParams, opts ...option.RequestOption) (*responses.Response, error)
 }
 
-func NewOpenAIClient(apiKey, modelName string, timeout time.Duration) (*OpenAIClient, error) {
+func NewOpenAIClient(apiKey, modelName string) (*OpenAIClient, error) {
 	if strings.TrimSpace(apiKey) == "" {
 		return nil, ErrMissingAPIKey
 	}
@@ -33,14 +31,13 @@ func NewOpenAIClient(apiKey, modelName string, timeout time.Duration) (*OpenAICl
 	}
 	client := openai.NewClient(option.WithAPIKey(apiKey))
 	return &OpenAIClient{
-		client:  &client.Responses,
-		model:   modelName,
-		timeout: timeout,
+		client: &client.Responses,
+		model:  modelName,
 	}, nil
 }
 
-func NewOpenAIClientWithResponder(responder openAIResponder, modelName string, timeout time.Duration) *OpenAIClient {
-	return &OpenAIClient{client: responder, model: modelName, timeout: timeout}
+func NewOpenAIClientWithResponder(responder openAIResponder, modelName string) *OpenAIClient {
+	return &OpenAIClient{client: responder, model: modelName}
 }
 
 func (c *OpenAIClient) Summarize(ctx context.Context, transcript string) (string, error) {
@@ -67,11 +64,6 @@ func (c *OpenAIClient) Answer(ctx context.Context, question string, contexts []m
 }
 
 func (c *OpenAIClient) generate(ctx context.Context, prompt string) (string, error) {
-	if c.timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.timeout)
-		defer cancel()
-	}
 	resp, err := c.client.New(ctx, responses.ResponseNewParams{
 		Input: responses.ResponseNewParamsInputUnion{OfString: openai.String(prompt)},
 		Model: openai.ChatModel(c.model),

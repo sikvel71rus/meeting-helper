@@ -33,7 +33,7 @@ func newLLMClient(cfg config.Config) (llm.Client, error) {
 	case "", "mock":
 		return llm.NewMockClient(), nil
 	case "openai":
-		return llm.NewOpenAIClient(cfg.OpenAIAPIKey, cfg.OpenAIModel, cfg.ClientTimeout)
+		return llm.NewOpenAIClient(cfg.OpenAIAPIKey, cfg.OpenAIModel)
 	default:
 		return nil, fmt.Errorf("unsupported llm provider %q", cfg.LLMProvider)
 	}

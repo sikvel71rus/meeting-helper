@@ -35,8 +35,11 @@ func NewRoot(cfg config.Config) *cobra.Command {
 	return root
 }
 
-func commandContext() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), 30*time.Second)
+func commandContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		return context.Background(), func() {}
+	}
+	return context.WithTimeout(context.Background(), timeout)
 }
 
 func signalContext() (context.Context, context.CancelFunc) {

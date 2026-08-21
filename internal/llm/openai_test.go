@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/responses"
@@ -27,7 +26,7 @@ func (f *fakeResponder) New(ctx context.Context, body responses.ResponseNewParam
 }
 
 func TestOpenAIClientRequiresAPIKey(t *testing.T) {
-	_, err := NewOpenAIClient("", "gpt-5.6", time.Second)
+	_, err := NewOpenAIClient("", "gpt-5.6")
 	if !errors.Is(err, ErrMissingAPIKey) {
 		t.Fatalf("err = %v", err)
 	}
@@ -35,7 +34,7 @@ func TestOpenAIClientRequiresAPIKey(t *testing.T) {
 
 func TestOpenAIClientUsesResponderWithoutNetwork(t *testing.T) {
 	responder := &fakeResponder{}
-	client := NewOpenAIClientWithResponder(responder, "gpt-test", time.Second)
+	client := NewOpenAIClientWithResponder(responder, "gpt-test")
 
 	got, err := client.Summarize(context.Background(), "meeting text")
 	if err != nil {

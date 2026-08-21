@@ -121,13 +121,13 @@ func (w *Worker) Process(ctx context.Context, job repository.TaskJob) {
 }
 
 func (w *Worker) transcribe(ctx context.Context, path string) (string, error) {
-	callCtx, cancel := context.WithTimeout(ctx, w.cfg.ClientTimeout)
+	callCtx, cancel := timeoutContext(ctx, w.cfg.ClientTimeout)
 	defer cancel()
 	return w.speech.Transcribe(callCtx, path)
 }
 
 func (w *Worker) summarize(ctx context.Context, transcript string) (string, error) {
-	callCtx, cancel := context.WithTimeout(ctx, w.cfg.ClientTimeout)
+	callCtx, cancel := timeoutContext(ctx, w.cfg.ClientTimeout)
 	defer cancel()
 	return w.llm.Summarize(callCtx, transcript)
 }
@@ -148,4 +148,11 @@ func (w *Worker) handleProcessError(ctx context.Context, taskID string, err erro
 func workerID() string {
 	host, _ := os.Hostname()
 	return fmt.Sprintf("%s:%d:%d", host, os.Getpid(), time.Now().UnixNano())
+}
+
+func timeoutContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, timeout)
 }
